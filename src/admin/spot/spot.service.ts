@@ -61,6 +61,32 @@ export class AdminSpotService {
     });
   }
 
+  /**
+   * Bookings of any spot of the building that haven't ended yet, soonest first, with the
+   * driver and car. Drivers can come from community buildings: the spot is what counts.
+   */
+  async upcomingBookings(buildingId: string) {
+    const bookings = await this.bookingRepository
+      .createQueryBuilder('booking')
+      .innerJoinAndMapOne(
+        'booking.spot',
+        Spot,
+        'spot',
+        'spot.id = booking."spotId"',
+      )
+      .leftJoinAndSelect('booking.driver', 'driver')
+      .leftJoinAndSelect('booking.car', 'car')
+      .where('spot."buildingId" = :buildingId', { buildingId })
+      .andWhere('booking."endsAt" > now()')
+      .orderBy('booking.startsAt', 'ASC')
+      .getMany();
+    // Which spot, not its owner or proof document
+    return bookings.map(({ spot, ...booking }) => {
+      const { id, number, underground } = spot as unknown as Spot;
+      return { ...booking, spot: { id, number, underground } };
+    });
+  }
+
   async updateStatus(
     buildingId: string,
     id: string,

@@ -14,6 +14,15 @@ describe('AdminSpotService', () => {
     update: vi.fn(),
   };
   const storage = { delete: vi.fn() };
+  const bookingQuery = {
+    innerJoinAndMapOne: vi.fn().mockReturnThis(),
+    leftJoinAndSelect: vi.fn().mockReturnThis(),
+    where: vi.fn().mockReturnThis(),
+    andWhere: vi.fn().mockReturnThis(),
+    orderBy: vi.fn().mockReturnThis(),
+    getMany: vi.fn(),
+  };
+  const bookingRepository = { createQueryBuilder: vi.fn(() => bookingQuery) };
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -21,13 +30,44 @@ describe('AdminSpotService', () => {
       providers: [
         AdminSpotService,
         { provide: getRepositoryToken(Spot), useValue: spotRepository },
-        { provide: getRepositoryToken(Booking), useValue: {} },
+        { provide: getRepositoryToken(Booking), useValue: bookingRepository },
         { provide: getRepositoryToken(BuildingMembership), useValue: {} },
         { provide: StorageService, useValue: storage },
       ],
     }).compile();
 
     service = module.get(AdminSpotService);
+  });
+
+  it("lists the building's bookings that haven't ended, with only which spot", async () => {
+    bookingQuery.getMany.mockResolvedValue([
+      {
+        id: 'k1',
+        spotId: 's1',
+        driver: { id: 'u1' },
+        car: { plate: 'B 12 ABC' },
+        spot: { id: 's1', number: 7, underground: true, fileId: 'doc.pdf' },
+      },
+    ]);
+
+    const bookings = await service.upcomingBookings('b');
+
+    expect(bookingQuery.where).toHaveBeenCalledWith(
+      'spot."buildingId" = :buildingId',
+      { buildingId: 'b' },
+    );
+    expect(bookingQuery.andWhere).toHaveBeenCalledWith(
+      'booking."endsAt" > now()',
+    );
+    expect(bookings).toEqual([
+      {
+        id: 'k1',
+        spotId: 's1',
+        driver: { id: 'u1' },
+        car: { plate: 'B 12 ABC' },
+        spot: { id: 's1', number: 7, underground: true },
+      },
+    ]);
   });
 
   it('deletes the PDF when confirming', async () => {
