@@ -226,9 +226,10 @@ export class SpotService implements OnModuleInit {
             AND own.status = :confirmed
         ) OR EXISTS (
           SELECT 1 FROM building_feature_flag flag
+          -- Flags and memberships keep the building as a uuid, spots as varchar
           JOIN building_membership member
-            ON member."buildingId"::text = flag."buildingId"
-          WHERE flag."buildingId" = spot."buildingId"
+            ON member."buildingId" = flag."buildingId"
+          WHERE flag."buildingId"::text = spot."buildingId"
             AND flag."flagKey" = :accessForAll
             AND flag.enabled = true
             AND member."userId" = :userId
