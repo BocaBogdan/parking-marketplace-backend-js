@@ -65,7 +65,17 @@ export class BookingController {
     return this.bookingService.findOne(userId, id);
   }
 
-  // No PATCH: changing a booking would skip the availability checks, so cancel and rebook
+  // No PATCH: changing a booking would skip the availability checks, so cancel and rebook.
+  // Ending early is the one change allowed: it only frees time.
+
+  @Audit('booking.finish', (booking: Booking) => ({
+    booking: booking.id,
+    endsAt: booking.endsAt,
+  }))
+  @Post(':id/finish')
+  finish(@CurrentUserId() userId: string, @Param('id') id: string) {
+    return this.bookingService.finish(userId, id);
+  }
 
   @Audit('booking.cancel')
   @Delete(':id')

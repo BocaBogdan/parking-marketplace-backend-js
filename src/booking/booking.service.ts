@@ -5,7 +5,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { CreateBookingDto } from './dto/create-booking.dto.js';
-import { DataSource, QueryFailedError, Repository } from 'typeorm';
+import {
+  DataSource,
+  LessThan,
+  MoreThan,
+  QueryFailedError,
+  Repository,
+} from 'typeorm';
 import { Booking, type SpotSummary } from './entities/booking.entity.js';
 import { Spot } from '../spot/entities/spot.entity.js';
 import { Building } from '../building/entities/building.entity.js';
@@ -152,6 +158,33 @@ export class BookingService {
       booking.spot = summaries.get(booking.spotId) ?? null;
     }
     return bookings;
+  }
+
+  /**
+   * The driver leaves early: the booking now ends at this moment, so the rest of the
+   * window is free for search again. Only a booking under way; an upcoming one is cancelled.
+   */
+  async finish(userId: string, id: string) {
+    const booking = await this.findOne(userId, id);
+    const now = new Date();
+    // Ending at its very start would leave an empty window, which the table refuses
+    if (booking.startsAt >= now) {
+      throw new BadRequestException(
+        'The booking has not started yet; cancel it instead',
+      );
+    }
+    if (booking.endsAt <= now) {
+      throw new BadRequestException('The booking has already ended');
+    }
+    // Conditional, so a booking that ended meanwhile is never extended to now
+    const { affected } = await this.bookingRepository.update(
+      { id, userId, startsAt: LessThan(now), endsAt: MoreThan(now) },
+      { endsAt: now },
+    );
+    if (!affected) {
+      throw new BadRequestException('The booking has already ended');
+    }
+    return this.findOne(userId, id);
   }
 
   /** Only the driver cancels their booking */
