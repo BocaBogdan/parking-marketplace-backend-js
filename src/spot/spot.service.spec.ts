@@ -202,6 +202,10 @@ describe('SpotService', () => {
         'UNDERGROUND_SPOTS',
         expect.any(String),
       );
+      expect(featureFlags.ensure).toHaveBeenCalledWith(
+        'UNDERGROUND_ACCESS_FOR_ALL',
+        expect.any(String),
+      );
     });
 
     it('refuses an underground spot without the flag', async () => {

@@ -19,7 +19,11 @@ import { BuildingMembership } from '../membership/entities/building-membership.e
 import { Building } from '../building/entities/building.entity.js';
 import { findOwnedSpot, ownsSpotSql } from './ownership.js';
 import { FeatureFlagService } from '../feature-flag/feature-flag.service.js';
-import { SPOT_DOCUMENT_NOT_REQUIRED, UNDERGROUND_SPOTS } from './spot-flags.js';
+import {
+  SPOT_DOCUMENT_NOT_REQUIRED,
+  UNDERGROUND_ACCESS_FOR_ALL,
+  UNDERGROUND_SPOTS,
+} from './spot-flags.js';
 import { detectDocumentType, DOCUMENT_TYPE_ERROR } from './document-file.js';
 
 @Injectable()
@@ -51,6 +55,10 @@ export class SpotService implements OnModuleInit {
     await this.featureFlags.ensure(
       UNDERGROUND_SPOTS,
       'Spots in this building can be marked underground',
+    );
+    await this.featureFlags.ensure(
+      UNDERGROUND_ACCESS_FOR_ALL,
+      'Every resident has a barrier remote and can book underground spots',
     );
   }
 
@@ -188,8 +196,9 @@ export class SpotService implements OnModuleInit {
    * Confirmed spots of the buildings that can be booked for the whole window (see
    * `coverageSql`: weekly schedule plus "Free now", minus "Busy") and that nobody has
    * booked for any part of it. Adjacent pieces merge, so a window can run past midnight
-   * into the next day's schedule. Underground spots are included only if the user owns a
-   * confirmed underground spot in the same building: garage access is per building.
+   * into the next day's schedule. Underground spots are included only if the user has
+   * a barrier remote in their building: they own a confirmed underground spot there, or they
+   * live there and it gives every resident a barrier remote (`UNDERGROUND_ACCESS_FOR_ALL`).
    */
   private availableSpots(
     userId: string,
@@ -215,6 +224,14 @@ export class SpotService implements OnModuleInit {
             AND own."buildingId" = spot."buildingId"
             AND own.underground = true
             AND own.status = :confirmed
+        ) OR EXISTS (
+          SELECT 1 FROM building_feature_flag flag
+          JOIN building_membership member
+            ON member."buildingId"::text = flag."buildingId"
+          WHERE flag."buildingId" = spot."buildingId"
+            AND flag."flagKey" = :accessForAll
+            AND flag.enabled = true
+            AND member."userId" = :userId
         ))`,
       )
       .andWhere(
@@ -231,6 +248,7 @@ export class SpotService implements OnModuleInit {
       )
       .setParameters({
         confirmed: SpotStatus.CONFIRMED,
+        accessForAll: UNDERGROUND_ACCESS_FOR_ALL,
         timeZone: TIME_ZONE,
         userId,
         buildingIds,
