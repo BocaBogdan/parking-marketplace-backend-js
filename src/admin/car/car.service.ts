@@ -59,6 +59,11 @@ export class AdminCarService {
       // Owners who haven't signed in since accounts moved to app_user have no row
       .leftJoin('app_user', 'owner', 'owner.id = car."userId"');
 
+    // One member's cars, for the admin's member view
+    if (query.userId) {
+      builder.andWhere('car."userId" = :userId', { userId: query.userId });
+    }
+
     const q = query.q?.trim();
     if (q) {
       const plate = q.replace(/[\s-]/g, '');

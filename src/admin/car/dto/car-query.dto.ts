@@ -25,6 +25,15 @@ export class AdminCarQueryDto {
   @MaxLength(100)
   q?: string;
 
+  @ApiPropertyOptional({
+    description: "Only this member's cars (their user id)",
+    maxLength: 100,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  userId?: string;
+
   @ApiPropertyOptional({ minimum: 1, default: 1 })
   @IsOptional()
   @Type(() => Number)

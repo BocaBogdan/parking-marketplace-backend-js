@@ -71,6 +71,13 @@ describe('AdminCarService', () => {
     expect(params).toEqual({ buildingId: 'b' });
   });
 
+  it("lists only one member's cars when asked", async () => {
+    await service.findByBuilding('b', { userId: 'user' });
+    expect(fake.calls.andWhere).toEqual([
+      ['car."userId" = :userId', { userId: 'user' }],
+    ]);
+  });
+
   it('defaults to the first 20 by plate', async () => {
     const result = await service.findByBuilding('b', {});
     expect(fake.calls.andWhere).toBeUndefined();
