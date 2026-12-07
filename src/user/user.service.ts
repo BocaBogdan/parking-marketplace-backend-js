@@ -1,10 +1,11 @@
 import {
+  ConflictException,
   Injectable,
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, Not, Repository } from 'typeorm';
 import { clerkClient } from '@clerk/express';
 import type { User as ClerkUser } from '@clerk/backend';
 import { AppUser } from './entities/app-user.entity.js';
@@ -100,6 +101,9 @@ export class UserService {
     ) {
       return user;
     }
+    if (profile.email !== user.email) {
+      await this.releaseEmail(profile.email, user.id);
+    }
     await this.userRepository.update(user.id, profile);
     return Object.assign(user, profile);
   }
@@ -119,6 +123,8 @@ export class UserService {
       verifiedEmails[0];
     const metadata = clerkUser.publicMetadata as LegacyMetadata;
     const existing = await this.userRepository.findOneBy({ id: clerkUser.id });
+    if (existing?.email !== primary)
+      await this.releaseEmail(primary, clerkUser.id);
 
     const user = await this.userRepository.save(
       this.userRepository.create({
@@ -181,6 +187,40 @@ export class UserService {
     }
 
     return user;
+  }
+
+  /**
+   * Frees `email` for `ownerId` when another row still holds it. That happens when someone's
+   * Clerk account was deleted and they signed up again with the same email: the old row
+   * keeps its id (spots, cars and bookings point to it) and gets a placeholder email. If
+   * the other Clerk account still exists, two live accounts want one email: a 409.
+   */
+  private async releaseEmail(email: string, ownerId: string) {
+    const holder = await this.userRepository.findOneBy({
+      email,
+      id: Not(ownerId),
+    });
+    if (!holder) return;
+    try {
+      await clerkClient.users.getUser(holder.id);
+    } catch (error) {
+      if ((error as { status?: number }).status !== 404) {
+        throw new ServiceUnavailableException(
+          'Your account could not be set up right now, please try again',
+          { cause: error },
+        );
+      }
+      await this.userRepository.update(holder.id, {
+        email: `${holder.id}@deleted.invalid`,
+      });
+      this.audit.log(
+        `${ownerId} user.email_released previousUser=${holder.id}`,
+      );
+      return;
+    }
+    throw new ConflictException(
+      'This email belongs to another account. Sign in with that account instead.',
+    );
   }
 
   /** Imports every Clerk user, e.g. residents invited before memberships existed */

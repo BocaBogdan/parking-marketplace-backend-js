@@ -1,4 +1,8 @@
-import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import {
+  ConflictException,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { UserService } from './user.service.js';
@@ -124,6 +128,65 @@ describe('UserService', () => {
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining('invite claim failed invite=i1'),
       );
+    });
+  });
+  describe('email held by another row', () => {
+    const notFound = Object.assign(new Error('Not Found'), { status: 404 });
+
+    it('frees the email of a deleted Clerk account so the new account can sign up', async () => {
+      userRepository.findOneBy
+        .mockResolvedValueOnce(null) // no row for the new id
+        .mockResolvedValueOnce({ ...stored, id: 'user_old' }); // email holder
+      inviteRepository.findBy.mockResolvedValue([]);
+      getUser.mockRejectedValue(notFound);
+      const user = await service.syncFromClerk(clerkUser as never);
+      expect(getUser).toHaveBeenCalledWith('user_old');
+      expect(userRepository.update).toHaveBeenCalledWith('user_old', {
+        email: 'user_old@deleted.invalid',
+      });
+      expect(user).toMatchObject({ id: 'user_1', email: 'a@b.c' });
+    });
+
+    it('answers 409 when the other Clerk account still exists', async () => {
+      userRepository.findOneBy
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ ...stored, id: 'user_other' });
+      getUser.mockResolvedValue({ id: 'user_other' });
+      await expect(
+        service.syncFromClerk(clerkUser as never),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(userRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('answers 503 when Clerk cannot tell whether the other account exists', async () => {
+      userRepository.findOneBy
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ ...stored, id: 'user_other' });
+      getUser.mockRejectedValue(new Error('Clerk down'));
+      await expect(
+        service.syncFromClerk(clerkUser as never),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(userRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('frees the email before a profile refresh moves to it', async () => {
+      userRepository.findOneBy
+        .mockResolvedValueOnce({ ...stored, email: 'old@b.c' }) // ensureUser
+        .mockResolvedValueOnce({ ...stored, id: 'user_old' }); // email holder
+      membershipRepository.find.mockResolvedValue([]);
+      getUser.mockImplementation((id: string) =>
+        id === 'user_1' ? Promise.resolve(clerkUser) : Promise.reject(notFound),
+      );
+      const me = await service.me('user_1');
+      expect(userRepository.update).toHaveBeenNthCalledWith(1, 'user_old', {
+        email: 'user_old@deleted.invalid',
+      });
+      expect(userRepository.update).toHaveBeenNthCalledWith(
+        2,
+        'user_1',
+        expect.objectContaining({ email: 'a@b.c' }),
+      );
+      expect(me.email).toBe('a@b.c');
     });
   });
 });
