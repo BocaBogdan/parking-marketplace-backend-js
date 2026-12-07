@@ -19,7 +19,7 @@ import { BuildingMembership } from '../membership/entities/building-membership.e
 import { Building } from '../building/entities/building.entity.js';
 import { findOwnedSpot, ownsSpotSql } from './ownership.js';
 import { FeatureFlagService } from '../feature-flag/feature-flag.service.js';
-import { SPOT_DOCUMENT_NOT_REQUIRED } from './spot-flags.js';
+import { SPOT_DOCUMENT_NOT_REQUIRED, UNDERGROUND_SPOTS } from './spot-flags.js';
 import { detectDocumentType, DOCUMENT_TYPE_ERROR } from './document-file.js';
 
 @Injectable()
@@ -48,6 +48,19 @@ export class SpotService implements OnModuleInit {
          AND member."buildingId"::text = spot."buildingId"
          AND member.apartment <> ''`,
     );
+    await this.featureFlags.ensure(
+      UNDERGROUND_SPOTS,
+      'Spots in this building can be marked underground',
+    );
+  }
+
+  /** Only buildings with the flag on can have underground spots */
+  private async assertUndergroundAllowed(buildingId: string) {
+    if (!(await this.featureFlags.isEnabled(buildingId, UNDERGROUND_SPOTS))) {
+      throw new BadRequestException(
+        'This building does not have underground spots',
+      );
+    }
   }
 
   async create(
@@ -56,6 +69,10 @@ export class SpotService implements OnModuleInit {
     createSpotDto: CreateSpotDto,
     file?: Express.Multer.File,
   ) {
+    // Checked before the upload so a refused spot leaves no file behind
+    if (createSpotDto.underground)
+      await this.assertUndergroundAllowed(buildingId);
+
     // Such buildings skip the review: the spot is live at once and admins can still reject it
     const documentNotRequired = await this.featureFlags.isEnabled(
       buildingId,
@@ -224,6 +241,12 @@ export class SpotService implements OnModuleInit {
 
   async update(userId: string, id: string, updateSpotDto: UpdateSpotDto) {
     const spot = await this.findOne(userId, id);
+    // Only turning a spot underground is checked: existing ones stay editable
+    if (updateSpotDto.underground && !spot.underground) {
+      await this.assertUndergroundAllowed(
+        updateSpotDto.buildingId ?? spot.buildingId,
+      );
+    }
     // Without document review only a rejected spot goes back to an admin; edits keep the rest live
     const resubmit =
       spot.status === SpotStatus.REJECTED ||

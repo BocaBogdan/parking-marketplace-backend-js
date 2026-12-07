@@ -51,6 +51,14 @@ export class FeatureFlagService {
     );
   }
 
+  /** Creates a flag the code relies on, leaving an existing one untouched */
+  async ensure(key: string, description: string) {
+    if (await this.flagRepository.existsBy({ key })) return;
+    await this.flagRepository.save(
+      this.flagRepository.create({ key, description }),
+    );
+  }
+
   /** Also removes it from every building */
   async remove(key: string) {
     const result = await this.flagRepository.delete({ key });

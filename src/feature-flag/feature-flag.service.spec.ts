@@ -10,6 +10,8 @@ describe('FeatureFlagService', () => {
   const flagRepository = {
     existsBy: vi.fn(),
     find: vi.fn(),
+    create: vi.fn((flag: object) => flag),
+    save: vi.fn(),
   };
   const buildingFlagRepository = {
     existsBy: vi.fn(),
@@ -52,6 +54,23 @@ describe('FeatureFlagService', () => {
     it('is off for a user without a building', async () => {
       await expect(service.isEnabled(null, 'FLAG')).resolves.toBe(false);
       expect(buildingFlagRepository.existsBy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('ensure', () => {
+    it('creates a missing flag', async () => {
+      flagRepository.existsBy.mockResolvedValue(false);
+      await service.ensure('FLAG', 'desc');
+      expect(flagRepository.save).toHaveBeenCalledWith({
+        key: 'FLAG',
+        description: 'desc',
+      });
+    });
+
+    it('leaves an existing flag alone', async () => {
+      flagRepository.existsBy.mockResolvedValue(true);
+      await service.ensure('FLAG', 'desc');
+      expect(flagRepository.save).not.toHaveBeenCalled();
     });
   });
 

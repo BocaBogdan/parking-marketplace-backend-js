@@ -37,7 +37,7 @@ describe('SpotService', () => {
     upload: vi.fn(() => Promise.resolve('file')),
     delete: vi.fn(),
   };
-  const featureFlags = { isEnabled: vi.fn() };
+  const featureFlags = { isEnabled: vi.fn(), ensure: vi.fn() };
   const file = { buffer: Buffer.from('%PDF-1.7') } as Express.Multer.File;
   const dto = {
     number: 7,
@@ -186,6 +186,69 @@ describe('SpotService', () => {
         { id: 'spot' },
         { ...edit, status: SpotStatus.PENDING, rejectionReason: null },
       );
+    });
+  });
+
+  describe('underground flag', () => {
+    const flagOn = (on: string) =>
+      featureFlags.isEnabled.mockImplementation((_building, key: string) =>
+        Promise.resolve(key === on),
+      );
+
+    it('creates the flag on startup', async () => {
+      spotRepository.query = vi.fn();
+      await service.onModuleInit();
+      expect(featureFlags.ensure).toHaveBeenCalledWith(
+        'UNDERGROUND_SPOTS',
+        expect.any(String),
+      );
+    });
+
+    it('refuses an underground spot without the flag', async () => {
+      await expect(
+        service.create('user', 'building', { ...dto, underground: true }, file),
+      ).rejects.toThrow(BadRequestException);
+      expect(featureFlags.isEnabled).toHaveBeenCalledWith(
+        'building',
+        'UNDERGROUND_SPOTS',
+      );
+      expect(storage.upload).not.toHaveBeenCalled();
+      expect(spotRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('creates an underground spot with the flag', async () => {
+      flagOn('UNDERGROUND_SPOTS');
+      const spot = await service.create(
+        'user',
+        'building',
+        { ...dto, underground: true },
+        file,
+      );
+      expect(spot).toMatchObject({ underground: true });
+    });
+
+    it('does not check the flag for a regular spot', async () => {
+      await service.create('user', 'building', dto, file);
+      expect(featureFlags.isEnabled).not.toHaveBeenCalledWith(
+        'building',
+        'UNDERGROUND_SPOTS',
+      );
+    });
+
+    it('refuses turning a spot underground without the flag', async () => {
+      owned = { id: 'spot', buildingId: 'b', underground: false };
+      const edit = { underground: true } as UpdateSpotDto;
+      await expect(service.update('user', 'spot', edit)).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(spotRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('keeps an existing underground spot editable without the flag', async () => {
+      owned = { id: 'spot', buildingId: 'b', underground: true };
+      const edit = { underground: true, description: 'B2' } as UpdateSpotDto;
+      await service.update('user', 'spot', edit);
+      expect(spotRepository.update).toHaveBeenCalled();
     });
   });
 
